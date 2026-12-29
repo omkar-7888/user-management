@@ -6,21 +6,26 @@ on:
     types: [completed]
     branches: [main]
 
+concurrency:
+  group: user-management-production
+  cancel-in-progress: false
+
 jobs:
   push-images:
     if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'omkar-7888/user-management' && github.event.workflow_run.head_branch == 'main' }}
     runs-on: ubuntu-latest
-    permissions: 
+
+    permissions:
       contents: read
       id-token: write
 
     steps:
       - name: Checkout CI tested-code
         uses: actions/checkout@v4
-        with: 
-          ref: ${{ github.event.workflow_run.head_sha }} 
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
-      
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -31,26 +36,123 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
+      # Frontend image build
       - name: Build Frontend Docker Image
         run: |
           docker build \
+            --build-arg VITE_API_URL=/api \
             -t ${{ steps.login-ecr.outputs.registry }}/user-management-frontend:${{ github.event.workflow_run.head_sha }} \
             ./frontend
 
-      - name: Push Frontend Docker Image
-        run: |
-          docker push \
-            ${{ steps.login-ecr.outputs.registry }}/user-management-frontend:${{ github.event.workflow_run.head_sha }}
-
+      # Backend image build
       - name: Build Backend Docker Image
         run: |
           docker build \
             -t ${{ steps.login-ecr.outputs.registry }}/user-management-backend:${{ github.event.workflow_run.head_sha }} \
             ./backend
 
+      # Actual frontend image ka security gate
+      - name: Scan Frontend Image
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.65.0 image \
+            --severity CRITICAL \
+            --exit-code 1 \
+            --format table \
+            ${{ steps.login-ecr.outputs.registry }}/user-management-frontend:${{ github.event.workflow_run.head_sha }}
+
+      # Actual backend image ka security gate
+      - name: Scan Backend Image
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.65.0 image \
+            --severity CRITICAL \
+            --exit-code 1 \
+            --format table \
+            ${{ steps.login-ecr.outputs.registry }}/user-management-backend:${{ github.event.workflow_run.head_sha }}
+
+      # Dono scans successful hone ke baad frontend push
+      - name: Push Frontend Docker Image
+        run: |
+          docker push \
+            ${{ steps.login-ecr.outputs.registry }}/user-management-frontend:${{ github.event.workflow_run.head_sha }}
+
+      # Backend image push
       - name: Push Backend Docker Image
         run: |
           docker push \
             ${{ steps.login-ecr.outputs.registry }}/user-management-backend:${{ github.event.workflow_run.head_sha }}
+            
 
-# End-to-end automatic ECR push verification test
+        # Check karna ki pipeline latest main commit ke liye hai
+      - name: Verify Latest Main Commit
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # Application repository ke main branch ka latest SHA
+          LATEST_SHA=$(git ls-remote origin refs/heads/main | cut -f1)
+
+          echo "Pipeline commit: ${IMAGE_TAG}"
+          echo "Latest main commit: ${LATEST_SHA}"
+
+          # Purana commit hai toh GitOps update block karo
+          if [ "${IMAGE_TAG}" != "${LATEST_SHA}" ]; then
+            echo "Stale commit detected. Blocking GitOps update."
+            exit 1
+          fi
+
+          echo "Latest commit verified successfully"
+
+        # ** Doosri repository ko PAT se checkout karna ** #
+      - name: Checkout GitOps Repository
+        uses: actions/checkout@v4
+        with:
+          repository: omkar-7888/user-management-gitops
+          ref: main
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+
+            # YAML update karne ke liye yq install karna
+      - name: Install yq
+        run: |
+          sudo wget -q \
+            https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64 \
+            -O /usr/local/bin/yq
+          sudo chmod +x /usr/local/bin/yq
+          yq --version
+
+      # Dono images ke tags ko tested commit SHA se update karna
+      - name: Update Helm Image Tags
+        working-directory: gitops
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          yq -i '.frontend.image.tag = strenv(IMAGE_TAG)' helm/user-management/values.yaml
+          yq -i '.backend.image.tag = strenv(IMAGE_TAG)' helm/user-management/values.yaml
+
+          git diff -- helm/user-management/values.yaml
+
+        # Updated image tags ko GitOps repository mein push karna
+      - name: Commit and Push GitOps Changes
+        working-directory: gitops
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # Automated commit ki identity
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Sirf required Helm file stage karna
+          git add helm/user-management/values.yaml
+
+          # Agar koi change nahi hai toh unnecessary commit mat karo
+          if git diff --cached --quiet; then
+            echo "Image tags are already up to date"
+            exit 0
+          fi
+
+          # New image tags commit aur push karna
+          git commit -m "chore: update image tags to ${IMAGE_TAG}"
+          git push origin main
