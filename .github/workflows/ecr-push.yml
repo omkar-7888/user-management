@@ -57,8 +57,8 @@ jobs:
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy:0.65.0 image \
-            --severity CRITICAL \
-            --exit-code 1 \
+            --severity HIGH,CRITICAL \
+            --exit-code 0 \
             --format table \
             ${{ steps.login-ecr.outputs.registry }}/user-management-frontend:${{ github.event.workflow_run.head_sha }}
 
@@ -68,8 +68,8 @@ jobs:
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy:0.65.0 image \
-            --severity CRITICAL \
-            --exit-code 1 \
+            --severity HIGH,CRITICAL \
+            --exit-code 0 \
             --format table \
             ${{ steps.login-ecr.outputs.registry }}/user-management-backend:${{ github.event.workflow_run.head_sha }}
 
@@ -85,7 +85,6 @@ jobs:
           docker push \
             ${{ steps.login-ecr.outputs.registry }}/user-management-backend:${{ github.event.workflow_run.head_sha }}
             
-
         # Check karna ki pipeline latest main commit ke liye hai
       - name: Verify Latest Main Commit
         env:

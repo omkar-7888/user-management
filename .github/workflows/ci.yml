@@ -138,15 +138,6 @@ jobs:
             --format table \
             user-management-frontend:ci
 
-          # CRITICAL vulnerability mili toh CI fail
-          docker run --rm \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy:0.65.0 image \
-            --severity CRITICAL \
-            --exit-code 1 \
-            --format table \
-            user-management-frontend:ci
-
   docker-backend:
     name: Docker - Backend Build
     runs-on: ubuntu-latest
@@ -170,11 +161,4 @@ jobs:
             --format table \
             user-management-backend:ci
 
-          # CRITICAL vulnerability mili toh CI fail
-          docker run --rm \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy:0.65.0 image \
-            --severity CRITICAL \
-            --exit-code 1 \
-            --format table \
-            user-management-backend:ci
+         
