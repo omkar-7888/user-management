@@ -130,7 +130,7 @@ export function UserManagementPage() {
     <main className="container">
       <header className="page-header">
         <div>
-          <h1>User Management</h1>
+          <h1>User Management V2</h1>
           <p>
             Simple React + Node.js + PostgreSQL CRUD
             application
