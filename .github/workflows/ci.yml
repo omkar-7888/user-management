@@ -121,10 +121,15 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build frontend Docker image
-        run: docker build -t user-management-frontend:ci ./frontend
+        run: |
+          docker build \
+            --build-arg VITE_API_URL=/api \
+            -t user-management-frontend:ci \
+            ./frontend
 
       - name: Scan frontend Docker image with Trivy
         run: |
+          # HIGH aur CRITICAL vulnerabilities ki report
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy:0.65.0 image \
@@ -147,6 +152,7 @@ jobs:
       
       - name: Scan backend Docker image with Trivy
         run: |
+          # HIGH aur CRITICAL vulnerabilities ki report
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy:0.65.0 image \
@@ -154,3 +160,5 @@ jobs:
             --exit-code 0 \
             --format table \
             user-management-backend:ci
+
+         
